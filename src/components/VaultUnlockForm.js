@@ -4,11 +4,15 @@ import { useState } from "react";
 import { Alert, Card, CardBody, FormGroup, Label } from "reactstrap";
 import PasswordInput from "@/components/PasswordInput";
 import CrystalIcon from "@/components/CrystalIcon";
+import VaultRecoveryModal from "@/components/VaultRecoveryModal";
 
 // Shown by the vault pages while useVault reports vaultLocked: the vault key
 // only ever exists in this tab's memory (see lib/vaultKey.js), so each new
-// tab / reload asks for the vault password once.
-export default function VaultUnlockForm({ onUnlock }) {
+// tab / reload asks for the vault password once. "Forgot vault password?"
+// opens VaultRecoveryModal (recovery key or reset); onRecovered fires once
+// the vault is unlocked under a new password, onReset once it was erased.
+export default function VaultUnlockForm({ onUnlock, onRecovered, onReset, otpEnabled, hasPassword }) {
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState(null);
   const [unlocking, setUnlocking] = useState(false);
@@ -35,7 +39,7 @@ export default function VaultUnlockForm({ onUnlock }) {
           <h5 className="mb-0">Unlock your vault</h5>
         </div>
         <p className="text-muted small">
-          Enter your vault password. It never leaves this device -- PassVault can&apos;t see it or reset it.
+          Enter your vault password. It never leaves this device -- PassVault can&apos;t see it.
         </p>
 
         {error ? (
@@ -58,7 +62,28 @@ export default function VaultUnlockForm({ onUnlock }) {
           <button type="submit" className="btn btn-primary btn-sm" disabled={unlocking || !password}>
             {unlocking ? "Unlocking..." : "Unlock"}
           </button>
+          <button
+            type="button"
+            className="btn btn-link btn-sm text-muted text-decoration-none ms-2"
+            onClick={() => setRecoveryOpen(true)}
+          >
+            Forgot vault password?
+          </button>
         </form>
+        <VaultRecoveryModal
+          isOpen={recoveryOpen}
+          onClose={() => setRecoveryOpen(false)}
+          otpEnabled={!!otpEnabled}
+          hasPassword={!!hasPassword}
+          onRecovered={() => {
+            setRecoveryOpen(false);
+            onRecovered?.();
+          }}
+          onReset={() => {
+            setRecoveryOpen(false);
+            onReset?.();
+          }}
+        />
       </CardBody>
     </Card>
   );

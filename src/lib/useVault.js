@@ -121,6 +121,23 @@ export function useVault(enabled, driveConnected, fileKind = [VaultFileKind.ACCO
     setVaultKeyReady(true);
   }, []);
 
+  // After VaultRecoveryModal recovered the vault: the new key is already in
+  // memory (lib/vaultKey.js), so just open the vault and load entries.
+  const markUnlocked = useCallback(() => {
+    setVaultLocked(false);
+    setVaultKeyReady(true);
+  }, []);
+
+  // After a vault reset there is no key any more -- same as a brand-new
+  // account, so send them to set a new vault password.
+  const onVaultReset = useCallback(() => {
+    setVaultLocked(false);
+    setVaultKeyReady(false);
+    setEntries([]);
+    setRevisionIds({});
+    router.replace("/profile?setupVault=1");
+  }, [router]);
+
   const onDriveConnected = useCallback(() => {
     loadEntries();
   }, [loadEntries]);
@@ -177,6 +194,8 @@ export function useVault(enabled, driveConnected, fileKind = [VaultFileKind.ACCO
     vaultKeyReady,
     vaultLocked,
     unlock,
+    markUnlocked,
+    onVaultReset,
     driveConnected,
     entries,
     accounts,
