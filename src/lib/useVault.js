@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getVaultKeyStatus } from "./vaultKey";
+import { getVaultKeyStatus, unlockVault } from "./vaultKey";
 import {
   VaultEntryType,
   VaultFileKind,
@@ -32,24 +32,41 @@ import {
 // the old combined behavior.
 export function useVault(enabled, driveConnected, fileKind = [VaultFileKind.ACCOUNTS, VaultFileKind.NOTES]) {
   const router = useRouter();
-  const [vaultKeyReady, setVaultKeyReady] = useState(null); // null=checking, false=redirecting to /profile, true=ready
+  const [vaultKeyReady, setVaultKeyReady] = useState(null); // null=checking, false=redirecting or locked, true=unlocked
+  // Key is set up but not in this tab's memory yet -- the page shows
+  // VaultUnlockForm, which calls unlock() below.
+  const [vaultLocked, setVaultLocked] = useState(false);
   const [entries, setEntries] = useState([]);
   // One Drive revision id per file (Accounts+Groups, Notes -- see
   // vaultData.js's VaultFileKind), since each is now a separate file.
   const [revisionIds, setRevisionIds] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  // True when a load/save failed specifically because PassVaultapi's stored
+  // Drive refresh token died (revoked, expired, or rotated whitelabel OAuth
+  // secret -- see PassVaultapi's DRIVE_REAUTH_REQUIRED) -- distinct from
+  // `error` so callers can show a "reconnect Google Drive" action instead of
+  // just the raw failure message, and from `driveConnected` because the
+  // server has already dropped the dead token by the time this arrives, so
+  // the next profile fetch will say `driveConnected: false` anyway; this is
+  // what lets the *current* page react immediately instead of waiting for one.
+  const [driveReauthRequired, setDriveReauthRequired] = useState(false);
   const fileKinds = useMemo(() => (Array.isArray(fileKind) ? fileKind : [fileKind]), [fileKind]);
 
   const loadEntries = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setDriveReauthRequired(false);
     try {
       const { entries: loaded, revisionIds: revs } = await fetchVaultEntries(fileKinds);
       setEntries(loaded);
       setRevisionIds(revs);
     } catch (err) {
-      setError(err?.message || "Could not load your vault.");
+      if (err?.code === "DRIVE_REAUTH_REQUIRED") {
+        setDriveReauthRequired(true);
+      } else {
+        setError(err?.message || "Could not load your vault.");
+      }
     } finally {
       setLoading(false);
     }
@@ -63,10 +80,15 @@ export function useVault(enabled, driveConnected, fileKind = [VaultFileKind.ACCO
     if (!enabled) return;
     let cancelled = false;
     getVaultKeyStatus()
-      .then(({ exists }) => {
+      .then(({ exists, unlocked }) => {
         if (cancelled) return;
         if (!exists) {
           router.replace("/profile?setupVault=1");
+          return;
+        }
+        if (!unlocked) {
+          setVaultKeyReady(false);
+          setVaultLocked(true);
           return;
         }
         setVaultKeyReady(true);
@@ -92,6 +114,30 @@ export function useVault(enabled, driveConnected, fileKind = [VaultFileKind.ACCO
   // succeeds -- the caller patches its own client.driveConnected (see
   // accounts/page.js), this just kicks the entries load off immediately
   // rather than waiting for that to flow back down as a prop.
+  // Throws (e.g. "Incorrect vault password") for VaultUnlockForm to show.
+  const unlock = useCallback(async (vaultPassword) => {
+    await unlockVault(vaultPassword);
+    setVaultLocked(false);
+    setVaultKeyReady(true);
+  }, []);
+
+  // After VaultRecoveryModal recovered the vault: the new key is already in
+  // memory (lib/vaultKey.js), so just open the vault and load entries.
+  const markUnlocked = useCallback(() => {
+    setVaultLocked(false);
+    setVaultKeyReady(true);
+  }, []);
+
+  // After a vault reset there is no key any more -- same as a brand-new
+  // account, so send them to set a new vault password.
+  const onVaultReset = useCallback(() => {
+    setVaultLocked(false);
+    setVaultKeyReady(false);
+    setEntries([]);
+    setRevisionIds({});
+    router.replace("/profile?setupVault=1");
+  }, [router]);
+
   const onDriveConnected = useCallback(() => {
     loadEntries();
   }, [loadEntries]);
@@ -146,12 +192,17 @@ export function useVault(enabled, driveConnected, fileKind = [VaultFileKind.ACCO
 
   return {
     vaultKeyReady,
+    vaultLocked,
+    unlock,
+    markUnlocked,
+    onVaultReset,
     driveConnected,
     entries,
     accounts,
     notes,
     loading,
     error,
+    driveReauthRequired,
     addAccount,
     updateAccount,
     addNote,

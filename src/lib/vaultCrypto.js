@@ -62,3 +62,102 @@ export const decryptVaultBlob = async (vaultKeyBase64, blobBase64) => {
   const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
   return JSON.parse(new TextDecoder().decode(plaintext));
 };
+
+// The key check stored server-side (tblClientVaultKey.wrKeyCheck): a fixed
+// marker encrypted with the vault key. It lets an unlock tell a wrong vault
+// password apart before touching the vault, without the server ever being
+// able to derive or test the key itself. Same format as a vault blob, so
+// passvault-mobile produces/reads it with its existing AES-GCM code.
+const KEY_CHECK_MARKER = "passvault-key-check-v1";
+
+export const createKeyCheck = (vaultKeyBase64) => encryptVaultBlob(vaultKeyBase64, { check: KEY_CHECK_MARKER });
+
+// ---- Recovery key ----------------------------------------------------------
+// A random code shown to the user once (at vault setup, or from Profile).
+// 20 random bytes = 160 bits, written as 32 characters from an alphabet with
+// no look-alikes (no 0/O, 1/I), grouped as XXXX-XXXX-... for copying by hand.
+// PBKDF2 turns it into 64 bytes: the first 32 are a wrapping key (encrypts
+// the vault key -> stored server-side as recovery.wrappedKey), the last 32
+// an auth value (the server keeps only its SHA-256, to check a recovery
+// attempt really holds the key). The server can't open the vault with any of it.
+const RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const RECOVERY_BYTES = 20;
+const RECOVERY_PBKDF2_ITERATIONS = 100000; // the key itself is high-entropy
+
+const encodeRecoveryKey = (bytes) => {
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += RECOVERY_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += RECOVERY_ALPHABET[(value << (5 - bits)) & 31];
+  return out.match(/.{1,4}/g).join("-");
+};
+
+// Accepts what the user typed: any case, with or without dashes/spaces.
+export const normalizeRecoveryKey = (input) => {
+  const cleaned = String(input || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const expectedLength = Math.ceil((RECOVERY_BYTES * 8) / 5);
+  if (cleaned.length !== expectedLength || [...cleaned].some((c) => !RECOVERY_ALPHABET.includes(c))) {
+    return null;
+  }
+  return cleaned.match(/.{1,4}/g).join("-");
+};
+
+const deriveRecoveryMaterial = async (recoveryKey, saltBase64) => {
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(recoveryKey),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt: fromBase64(saltBase64), iterations: RECOVERY_PBKDF2_ITERATIONS, hash: "SHA-256" },
+      baseKey,
+      512
+    )
+  );
+  return { wrapKey: toBase64(bits.slice(0, 32)), auth: toBase64(bits.slice(32)) };
+};
+
+// New recovery key for this vault key. `recovery` goes to the server;
+// `recoveryKey` is shown to the user and never sent anywhere.
+export const createRecoveryBundle = async (vaultKeyBase64) => {
+  const recoveryKey = encodeRecoveryKey(crypto.getRandomValues(new Uint8Array(RECOVERY_BYTES)));
+  const salt = generateKdfSalt();
+  const { wrapKey, auth } = await deriveRecoveryMaterial(recoveryKey, salt);
+  const wrappedKey = await encryptVaultBlob(wrapKey, { vaultKey: vaultKeyBase64 });
+  return { recoveryKey, recovery: { wrappedKey, salt, auth } };
+};
+
+// Opens the wrapped vault key with a typed recovery key. Throws
+// "Incorrect recovery key" if it's malformed or doesn't match.
+export const openRecoveryBundle = async (recoveryKeyInput, wrappedKey, saltBase64) => {
+  const recoveryKey = normalizeRecoveryKey(recoveryKeyInput);
+  if (!recoveryKey) throw new Error("That doesn't look like a recovery key -- check it and try again");
+  const { wrapKey, auth } = await deriveRecoveryMaterial(recoveryKey, saltBase64);
+  try {
+    const { vaultKey } = await decryptVaultBlob(wrapKey, wrappedKey);
+    return { vaultKey, auth };
+  } catch {
+    throw new Error("Incorrect recovery key");
+  }
+};
+
+export const verifyKeyCheck = async (vaultKeyBase64, keyCheck) => {
+  try {
+    const decoded = await decryptVaultBlob(vaultKeyBase64, keyCheck);
+    return decoded?.check === KEY_CHECK_MARKER;
+  } catch {
+    // AES-GCM auth failure = wrong key.
+    return false;
+  }
+};

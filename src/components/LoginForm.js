@@ -15,6 +15,10 @@ import {
   FormFeedback,
   Input,
   Label,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
   Row,
 } from "reactstrap";
 import ReCAPTCHA from "react-google-recaptcha";
@@ -24,6 +28,7 @@ import axiosInstance from "@/lib/api";
 import { useWhitelabel } from "@/lib/useWhitelabel";
 import { useGeolocation } from "@/lib/useGeolocation";
 import TwoFactorChallenge from "@/components/TwoFactorChallenge";
+import CrystalIcon from "@/components/CrystalIcon";
 import LocationRequiredModal from "@/components/LocationRequiredModal";
 
 // Same hydration-safe pattern as useAuthToken.js: getServerSnapshot always
@@ -82,6 +87,10 @@ export default function LoginForm() {
   // token -- while this is non-null the card shows TwoFactorChallenge
   // instead of the credentials form.
   const [otpChallenge, setOtpChallenge] = useState(null);
+  // "Forgot your password?" opens this instead of the email-reset page:
+  // signing in with Google gets the client back into the same account.
+  const [forgotModalOpen, setForgotModalOpen] = useState(false);
+  const toggleForgotModal = () => setForgotModalOpen((open) => !open);
 
   // Mandatory, not optional -- both password login and Google sign-in are
   // blocked behind LocationRequiredModal (rendered at the bottom of this
@@ -99,21 +108,27 @@ export default function LoginForm() {
   const googleEnabled = !!whitelabel?.isGoogleLogin && !!whitelabel?.googleKey;
 
   // The Google button needs a pixel width (no "100%" support), so measure
-  // its wrapper to make it stretch edge-to-edge like the Log In button above it.
+  // its wrapper to make it match the Log In button above it. The wrapper
+  // only mounts once location is granted, so the observer has to (re)attach
+  // then too -- measuring on mount alone left it at the 300px fallback,
+  // spilling out of narrow cards. Google caps the width at 400px and needs
+  // at least 200px, hence the clamp.
   const googleButtonWrapperRef = useRef(null);
   const [googleButtonWidth, setGoogleButtonWidth] = useState(300);
+  const showGoogleButton = googleEnabled && locationGranted;
 
   useEffect(() => {
-    if (!googleEnabled) return;
+    const wrapper = googleButtonWrapperRef.current;
+    if (!showGoogleButton || !wrapper) return;
     const updateWidth = () => {
-      if (googleButtonWrapperRef.current) {
-        setGoogleButtonWidth(googleButtonWrapperRef.current.offsetWidth);
-      }
+      const width = Math.floor(wrapper.getBoundingClientRect().width);
+      if (width > 0) setGoogleButtonWidth(Math.min(400, Math.max(200, width)));
     };
     updateWidth();
-    window.addEventListener("resize", updateWidth);
-    return () => window.removeEventListener("resize", updateWidth);
-  }, [googleEnabled]);
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, [showGoogleButton]);
 
   const validation = useFormik({
     initialValues: { identifier: "", password: "" },
@@ -196,8 +211,9 @@ export default function LoginForm() {
             <Card>
               <CardBody className="p-4">
                 <div className="text-center">
-                  <Link href="/" className="text-decoration-none">
-                    <h3 className="text-primary fw-bold mb-0">PassVault</h3>
+                  <Link href="/" className="text-decoration-none d-inline-flex flex-column align-items-center gap-2">
+                    <CrystalIcon icon="bx-lock-alt" size={64} />
+                    <h3 className="fw-bold mb-0 pv-holo-text">PassVault</h3>
                   </Link>
                 </div>
                 {otpChallenge ? (
@@ -278,9 +294,13 @@ export default function LoginForm() {
                   </div>
 
                   <div className="text-end mb-3">
-                    <Link href="/forgot-password" className="text-muted">
+                    <button
+                      type="button"
+                      className="btn btn-link p-0 text-muted text-decoration-none"
+                      onClick={toggleForgotModal}
+                    >
                       <i className="mdi mdi-lock" /> Forgot your password?
-                    </Link>
+                    </button>
                   </div>
 
                   {recaptchaRequired ? (
@@ -299,22 +319,31 @@ export default function LoginForm() {
                     </button>
                   </div>
 
-                  {googleEnabled && locationGranted ? (
-                    <div className="mt-4">
-                      <hr className="my-4" />
-                      <div ref={googleButtonWrapperRef} className="w-100">
+                  {showGoogleButton ? (
+                    <>
+                      <div className="d-flex align-items-center my-4" role="separator" aria-label="or">
+                        <hr className="flex-grow-1 m-0" />
+                        <span className="px-3 text-muted text-uppercase small fw-medium">or</span>
+                        <hr className="flex-grow-1 m-0" />
+                      </div>
+                      <div
+                        ref={googleButtonWrapperRef}
+                        className="w-100 d-flex justify-content-center overflow-hidden"
+                      >
                         <GoogleOAuthProvider clientId={whitelabel.googleKey}>
                           <GoogleLogin
                             onSuccess={handleGoogleCredential}
                             onError={() => setErrorMessage("Google sign-in failed. Please try again.")}
+                            text="signin_with"
                             theme="filled_blue"
                             shape="rectangular"
                             size="large"
+                            logo_alignment="center"
                             width={String(googleButtonWidth)}
                           />
                         </GoogleOAuthProvider>
                       </div>
-                    </div>
+                    </>
                   ) : null}
                 </Form>
                   </>
@@ -324,6 +353,23 @@ export default function LoginForm() {
           </Col>
         </Row>
       </Container>
+      <Modal isOpen={forgotModalOpen} toggle={toggleForgotModal} centered>
+        <ModalHeader toggle={toggleForgotModal}>Forgot your password?</ModalHeader>
+        <ModalBody>
+          <p className="mb-2">
+            No problem -- you can still get into your existing account by signing in with Google.
+          </p>
+          <p className="mb-0 text-muted">
+            Use the same Google account (same email address) you registered with, and you&apos;ll
+            land straight back in your PassVault account with all your data.
+          </p>
+        </ModalBody>
+        <ModalFooter>
+          <button type="button" className="btn btn-primary" onClick={toggleForgotModal}>
+            {showGoogleButton ? "Got it -- sign in with Google" : "Got it"}
+          </button>
+        </ModalFooter>
+      </Modal>
       <LocationRequiredModal
         isOpen={!locationGranted && geolocation.status !== "checking"}
         status={geolocation.status}
