@@ -98,7 +98,7 @@ export default function OnboardingWizardModal({ client, step, stepIndex, stepCou
         {step === OnboardingStep.VAULT_KEY ? (
           <>
             <h6 className="fw-semibold mb-2">Set your vault encryption key</h6>
-            <VaultKeySetup onReady={onRefresh} />
+            <VaultKeySetup onReady={onRefresh} otpEnabled={!!client?.otpEnabled} />
           </>
         ) : null}
 

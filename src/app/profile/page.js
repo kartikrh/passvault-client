@@ -161,7 +161,7 @@ function ProfilePageContent() {
                       Set up your vault encryption key below to start saving accounts.
                     </Alert>
                   ) : null}
-                  <VaultKeySetup onReady={handleVaultKeyReady} />
+                  <VaultKeySetup onReady={handleVaultKeyReady} otpEnabled={!!client?.otpEnabled} />
                 </CardBody>
               </Card>
 
