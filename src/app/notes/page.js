@@ -27,6 +27,8 @@ export default function NotesPage() {
     vaultKeyReady,
     vaultLocked,
     unlock,
+    markUnlocked,
+    onVaultReset,
     driveConnected,
     notes,
     loading,
@@ -64,7 +66,15 @@ export default function NotesPage() {
       <Container fluid className="py-5 px-4">
         {vaultKeyReady === null ? <p className="text-muted">Checking your vault...</p> : null}
 
-        {vaultLocked ? <VaultUnlockForm onUnlock={unlock} /> : null}
+        {vaultLocked ? (
+          <VaultUnlockForm
+            onUnlock={unlock}
+            onRecovered={markUnlocked}
+            onReset={onVaultReset}
+            otpEnabled={client?.otpEnabled}
+            hasPassword={client?.hasPassword}
+          />
+        ) : null}
 
         {vaultKeyReady && driveConnected === false ? (
           <Card className="mb-3">

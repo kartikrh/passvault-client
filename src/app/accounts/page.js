@@ -29,6 +29,8 @@ export default function AccountsPage() {
     vaultKeyReady,
     vaultLocked,
     unlock,
+    markUnlocked,
+    onVaultReset,
     driveConnected,
     accounts,
     loading,
@@ -67,7 +69,15 @@ export default function AccountsPage() {
       <Container fluid className="py-5 px-4">
         {vaultKeyReady === null ? <p className="text-muted">Checking your vault...</p> : null}
 
-        {vaultLocked ? <VaultUnlockForm onUnlock={unlock} /> : null}
+        {vaultLocked ? (
+          <VaultUnlockForm
+            onUnlock={unlock}
+            onRecovered={markUnlocked}
+            onReset={onVaultReset}
+            otpEnabled={client?.otpEnabled}
+            hasPassword={client?.hasPassword}
+          />
+        ) : null}
 
         {/* Drive must be connected before a vault can exist -- once it is,
             this prompt has nothing left to say and gets out of the way. */}

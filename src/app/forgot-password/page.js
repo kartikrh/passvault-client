@@ -22,8 +22,7 @@ export default function ForgotPasswordPage() {
       setErrorMessage(null);
       setIsSubmitting(true);
       try {
-        // Not live yet -- see the project plan's Phase 0 (POST /vault/auth/forgotPassword).
-        await axiosInstance.post("/vault/auth/forgotPassword", { email: values.email });
+        await axiosInstance.post("/vault/auth/forgotPassword", { email: values.email.trim() });
         setSubmittedEmail(values.email);
       } catch (err) {
         setErrorMessage(err?.message || "Unable to send the reset link. Please try again.");
